@@ -215,7 +215,12 @@ app.delete("/api/applications/:id", async (req, res) => {
     });
   }
 });
-
+app.get("/", (req, res) => {
+  res.status(200).json({
+    status: "ok",
+    message: "JobTrack backend is running"
+  });
+});
 app.listen(PORT, "0.0.0.0", () => {
   console.log(`Server running on port ${PORT}`);
 });
