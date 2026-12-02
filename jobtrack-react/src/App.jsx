@@ -1,14 +1,7 @@
 import { useEffect, useState } from "react";
 import "./App.css";
 
-const STORAGE_KEY = "jobtrack.react.applications.v1";
-
-const STATUSES = [
-  "Applied",
-  "Interview",
-  "Offer",
-  "Rejected"
-];
+const STATUSES = ["Applied", "Interview", "Offer", "Rejected"];
 
 const EMPTY_FORM = {
   company: "",
@@ -18,155 +11,153 @@ const EMPTY_FORM = {
   notes: ""
 };
 
-// Browser mein pehle save ki hui applications parho.
-function loadApplications() {
+async function apiRequest(path, options = {}) {
+  let response;
+
   try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-
-    if (saved === null) {
-      return { items: [], error: "" };
-    }
-
-    const items = JSON.parse(saved);
-
-    const valid =
-      Array.isArray(items) &&
-      items.every((item) =>
-        item !== null &&
-        typeof item === "object" &&
-        typeof item.id === "string" &&
-        typeof item.company === "string" &&
-        typeof item.role === "string" &&
-        typeof item.date === "string" &&
-        typeof item.notes === "string" &&
-        STATUSES.includes(item.status)
-      );
-
-    if (
-      !valid ||
-      new Set(items.map((item) => item.id)).size !== items.length
-    ) {
-      throw new Error("Invalid saved data");
-    }
-
-    return { items, error: "" };
+    response = await fetch(`/api${path}`, {
+      credentials: "same-origin",
+      ...options,
+      headers: {
+        "Content-Type": "application/json",
+        ...options.headers
+      }
+    });
   } catch {
-    return {
-      items: [],
-      error:
-        "Saved data could not be read. Changes will stay in this tab only."
-    };
+    throw new Error("Cannot connect to backend. Check that both servers are running.");
   }
+
+  if (response.status === 204) return null;
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(data.error || "Request failed.");
+  }
+
+  return data;
 }
 
 export default function App() {
-  // App ka data aur screen ki current situation.
-  const [loaded] = useState(loadApplications);
+  const [user, setUser] = useState(null);
+  const [checkingAuth, setCheckingAuth] = useState(true);
+  const [authMode, setAuthMode] = useState("login");
+  const [authForm, setAuthForm] = useState({
+    name: "",
+    email: "",
+    password: ""
+  });
 
-  const [applications, setApplications] =
-    useState(loaded.items);
-
+  const [applications, setApplications] = useState([]);
   const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("All");
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingId, setEditingId] = useState(null);
+  const [form, setForm] = useState({ ...EMPTY_FORM });
 
-  const [statusFilter, setStatusFilter] =
-    useState("All");
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
 
-  const [formOpen, setFormOpen] =
-    useState(false);
-
-  const [editingId, setEditingId] =
-    useState(null);
-
-  const [form, setForm] =
-    useState({ ...EMPTY_FORM });
-
-  const [formError, setFormError] =
-    useState("");
-
-  const [saveError, setSaveError] =
-    useState("");
-
-  // Applications change hon to browser mein save karo.
   useEffect(() => {
-    // Unreadable saved data ko overwrite na karo.
-    if (loaded.error) return;
+    let active = true;
+
+    async function checkLogin() {
+      try {
+        const data = await apiRequest("/auth/me");
+
+        if (active) {
+          setUser(data.user);
+        }
+      } catch {
+        // No existing session, show login screen.
+      } finally {
+        if (active) setCheckingAuth(false);
+      }
+    }
+
+    checkLogin();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+
+    let active = true;
+    setLoading(true);
+
+    async function loadApplications() {
+      try {
+        const data = await apiRequest("/applications");
+
+        if (active) {
+          setApplications(data);
+          setError("");
+        }
+      } catch (err) {
+        if (active) setError(err.message);
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+
+    loadApplications();
+
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
+
+  async function handleAuth(event) {
+    event.preventDefault();
+    setSaving(true);
+    setError("");
 
     try {
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify(applications)
+      const payload =
+        authMode === "register"
+          ? authForm
+          : {
+              email: authForm.email,
+              password: authForm.password
+            };
+
+      const data = await apiRequest(
+        authMode === "register" ? "/auth/register" : "/auth/login",
+        {
+          method: "POST",
+          body: JSON.stringify(payload)
+        }
       );
 
-      setSaveError("");
-    } catch {
-      setSaveError(
-        "Could not save changes. Keep this tab open and try again."
-      );
+      setApplications([]);
+      setAuthForm({ name: "", email: "", password: "" });
+      setUser(data.user);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
     }
-  }, [applications, loaded.error]);
-
-  // Search aur status ke hisaab se table ki list.
-  const searchText = search.trim().toLowerCase();
-
-  const visibleApplications = applications.filter(
-    (application) => {
-      const matchesSearch =
-        application.company
-          .toLowerCase()
-          .includes(searchText) ||
-        application.role
-          .toLowerCase()
-          .includes(searchText);
-
-      const matchesStatus =
-        statusFilter === "All" ||
-        application.status === statusFilter;
-
-      return matchesSearch && matchesStatus;
-    }
-  );
-
-  // Dashboard counts poori list se calculate hote hain.
-  const stats = [
-    {
-      label: "Total applications",
-      value: applications.length
-    },
-    {
-      label: "Interviews",
-      value: applications.filter(
-        (application) => application.status === "Interview"
-      ).length
-    },
-    {
-      label: "Offers",
-      value: applications.filter(
-        (application) => application.status === "Offer"
-      ).length
-    },
-    {
-      label: "Rejected",
-      value: applications.filter(
-        (application) => application.status === "Rejected"
-      ).length
-    }
-  ];
-
-  function openAddForm() {
-    setEditingId(null);
-    setForm({ ...EMPTY_FORM });
-    setFormError("");
-    setFormOpen(true);
   }
 
-  function closeForm() {
-    setFormOpen(false);
-    setEditingId(null);
-    setForm({ ...EMPTY_FORM });
-    setFormError("");
+  async function logout() {
+    try {
+      await apiRequest("/auth/logout", { method: "POST" });
+
+      setUser(null);
+      setApplications([]);
+      setSearch("");
+      setStatusFilter("All");
+      setFormOpen(false);
+      setError("");
+    } catch (err) {
+      setError(err.message);
+    }
   }
 
-  // Input ka name decide karta hai kaunsi field update hogi.
   function updateForm(event) {
     const { name, value } = event.target;
 
@@ -176,194 +167,285 @@ export default function App() {
     }));
   }
 
-  function saveApplication(event) {
+  async function saveApplication(event) {
     event.preventDefault();
+    setSaving(true);
+    setError("");
 
-    const company = form.company.trim();
-    const role = form.role.trim();
-
-    if (!company || !role || !form.date) {
-      setFormError(
-        "Please enter a company, role and application date."
-      );
-
-      return;
-    }
-
-    const application = {
-      id: editingId ?? crypto.randomUUID(),
-      company,
-      role,
+    const applicationData = {
+      company: form.company.trim(),
+      role: form.role.trim(),
       status: form.status,
       date: form.date,
       notes: form.notes.trim()
     };
 
-    if (editingId === null) {
-      // Nayi application list ke start mein add karo.
-      setApplications((current) => [
-        application,
-        ...current
-      ]);
-    } else {
-      // Matching ID wali application update karo.
-      setApplications((current) =>
-        current.map((item) =>
-          item.id === editingId ? application : item
-        )
-      );
-    }
+    try {
+      if (editingId === null) {
+        const newApplication = await apiRequest("/applications", {
+          method: "POST",
+          body: JSON.stringify(applicationData)
+        });
 
-    closeForm();
+        setApplications((current) => [
+          newApplication,
+          ...current
+        ]);
+      } else {
+        const updated = await apiRequest(
+          `/applications/${editingId}`,
+          {
+            method: "PUT",
+            body: JSON.stringify(applicationData)
+          }
+        );
+
+        setApplications((current) =>
+          current.map((item) =>
+            item.id === editingId ? updated : item
+          )
+        );
+      }
+
+      setFormOpen(false);
+      setEditingId(null);
+      setForm({ ...EMPTY_FORM });
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
   }
 
   function editApplication(application) {
-    const { id, ...details } = application;
-
-    setEditingId(id);
-    setForm(details);
-    setFormError("");
+    setEditingId(application.id);
+    setForm({
+      company: application.company,
+      role: application.role,
+      status: application.status,
+      date: application.date,
+      notes: application.notes || ""
+    });
     setFormOpen(true);
+    setError("");
   }
 
-  function deleteApplication(application) {
-    const confirmed = window.confirm(
-      "Delete the application at " + application.company + "?"
-    );
+  async function deleteApplication(application) {
+    if (!window.confirm(`Delete ${application.company}?`)) return;
 
-    if (!confirmed) return;
+    try {
+      await apiRequest(`/applications/${application.id}`, {
+        method: "DELETE"
+      });
 
-    setApplications((current) =>
-      current.filter(
-        (item) => item.id !== application.id
-      )
-    );
-
-    if (editingId === application.id) {
-      closeForm();
+      setApplications((current) =>
+        current.filter((item) => item.id !== application.id)
+      );
+      setError("");
+    } catch (err) {
+      setError(err.message);
     }
+  }
+
+  const filtered = applications.filter((application) => {
+    const query = search.trim().toLowerCase();
+
+    return (
+      (
+        application.company.toLowerCase().includes(query) ||
+        application.role.toLowerCase().includes(query)
+      ) &&
+      (statusFilter === "All" ||
+        application.status === statusFilter)
+    );
+  });
+
+  const stats = [
+    { label: "Total applications", count: applications.length },
+    {
+      label: "Interviews",
+      count: applications.filter((a) => a.status === "Interview").length
+    },
+    {
+      label: "Offers",
+      count: applications.filter((a) => a.status === "Offer").length
+    },
+    {
+      label: "Rejected",
+      count: applications.filter((a) => a.status === "Rejected").length
+    }
+  ];
+
+  if (checkingAuth) {
+    return <div className="auth-loading">Checking login...</div>;
+  }
+
+  if (!user) {
+    return (
+      <main className="auth-page">
+        <form className="auth-card" onSubmit={handleAuth}>
+          <h1>JobTrack</h1>
+          <p>Track every opportunity in one place.</p>
+
+          <h2>
+            {authMode === "login" ? "Welcome back" : "Create an account"}
+          </h2>
+
+          {error && <p className="auth-error" role="alert">{error}</p>}
+
+          {authMode === "register" && (
+            <label>
+              Full name
+              <input
+                type="text"
+                value={authForm.name}
+                required
+                maxLength={100}
+                onChange={(e) =>
+                  setAuthForm({ ...authForm, name: e.target.value })
+                }
+              />
+            </label>
+          )}
+
+          <label>
+            Email address
+            <input
+              type="email"
+              value={authForm.email}
+              required
+              autoComplete="email"
+              onChange={(e) =>
+                setAuthForm({ ...authForm, email: e.target.value })
+              }
+            />
+          </label>
+
+          <label>
+            Password
+            <input
+              type="password"
+              value={authForm.password}
+              required
+              minLength={8}
+              autoComplete={
+                authMode === "login" ? "current-password" : "new-password"
+              }
+              onChange={(e) =>
+                setAuthForm({ ...authForm, password: e.target.value })
+              }
+            />
+          </label>
+
+          <button className="primary-btn auth-submit" disabled={saving}>
+            {saving
+              ? "Please wait..."
+              : authMode === "login"
+                ? "Log in"
+                : "Create account"}
+          </button>
+
+          <button
+            type="button"
+            className="auth-switch"
+            onClick={() => {
+              setAuthMode(authMode === "login" ? "register" : "login");
+              setError("");
+            }}
+          >
+            {authMode === "login"
+              ? "Don't have an account? Sign up"
+              : "Already have an account? Log in"}
+          </button>
+        </form>
+      </main>
+    );
   }
 
   return (
     <>
       <header className="site-header">
-        <a className="brand" href="#dashboard">
-          JobTrack
-        </a>
-
-        <a href="#applications">
-          Applications
-        </a>
+        <a href="#dashboard" className="brand">JobTrack</a>
+        <div className="header-actions">
+          <span>Hi, {user.name}</span>
+          <button className="logout-btn" onClick={logout}>
+            Log out
+          </button>
+        </div>
       </header>
 
       <main id="dashboard">
         <div className="page-heading">
           <div>
             <h1>Your job search, organised.</h1>
-
-            <p>
-              Track applications, interviews and your next opportunity.
-            </p>
+            <p>Track applications, interviews and your next opportunity.</p>
           </div>
-
           <button
             className="primary-btn"
-            type="button"
-            onClick={openAddForm}
+            onClick={() => {
+              setEditingId(null);
+              setForm({ ...EMPTY_FORM });
+              setFormOpen(true);
+            }}
           >
             + Add application
           </button>
         </div>
 
-        {(loaded.error || saveError) && (
-          <div className="notice" role="alert">
-            {loaded.error || saveError}
-          </div>
-        )}
+        {error && <div className="notice" role="alert">{error}</div>}
 
-        <section
-          className="stats"
-          aria-label="Application summary"
-        >
+        <section className="stats">
           {stats.map((stat) => (
             <div className="stat-card" key={stat.label}>
               <h2>{stat.label}</h2>
-              <p>{stat.value}</p>
+              <p>{stat.count}</p>
             </div>
           ))}
         </section>
 
         {formOpen && (
-          <form
-            className="panel application-form"
-            key={editingId ?? "new"}
-            onSubmit={saveApplication}
-            aria-labelledby="form-heading"
-          >
-            <h2 id="form-heading">
-              {editingId === null
-                ? "Add application"
-                : "Edit application"}
-            </h2>
-
-            {formError && (
-              <div className="notice" role="alert">
-                {formError}
-              </div>
-            )}
+          <form className="panel application-form" onSubmit={saveApplication}>
+            <h2>{editingId === null ? "Add application" : "Edit application"}</h2>
 
             <div className="form-grid">
-              <label htmlFor="company">
+              <label>
                 Company
-
                 <input
-                  id="company"
                   name="company"
                   value={form.company}
                   onChange={updateForm}
-                  placeholder="e.g. Microsoft"
-                  maxLength={120}
                   required
-                  autoFocus
+                  maxLength={120}
                 />
               </label>
 
-              <label htmlFor="role">
+              <label>
                 Role
-
                 <input
-                  id="role"
                   name="role"
                   value={form.role}
                   onChange={updateForm}
-                  placeholder="e.g. Frontend Developer"
-                  maxLength={160}
                   required
+                  maxLength={160}
                 />
               </label>
 
-              <label htmlFor="status">
+              <label>
                 Status
-
                 <select
-                  id="status"
                   name="status"
                   value={form.status}
                   onChange={updateForm}
                 >
                   {STATUSES.map((status) => (
-                    <option key={status}>
-                      {status}
-                    </option>
+                    <option key={status}>{status}</option>
                   ))}
                 </select>
               </label>
 
-              <label htmlFor="date">
+              <label>
                 Application date
-
                 <input
-                  id="date"
                   name="date"
                   type="date"
                   value={form.date}
@@ -372,37 +454,25 @@ export default function App() {
                 />
               </label>
 
-              <label
-                className="full-width"
-                htmlFor="notes"
-              >
-                Notes (optional)
-
+              <label className="full-width">
+                Notes
                 <textarea
-                  id="notes"
                   name="notes"
                   value={form.notes}
                   onChange={updateForm}
                   maxLength={2000}
-                  placeholder="Recruiter details, interview preparation..."
                 />
               </label>
             </div>
 
             <div className="form-actions">
-              <button
-                className="primary-btn"
-                type="submit"
-              >
-                {editingId === null
-                  ? "Save application"
-                  : "Update application"}
+              <button className="primary-btn" disabled={saving}>
+                {saving ? "Saving..." : "Save application"}
               </button>
-
               <button
-                className="secondary-btn"
                 type="button"
-                onClick={closeForm}
+                className="secondary-btn"
+                onClick={() => setFormOpen(false)}
               >
                 Cancel
               </button>
@@ -410,62 +480,37 @@ export default function App() {
           </form>
         )}
 
-        <section
-          className="panel"
-          id="applications"
-          aria-labelledby="applications-heading"
-        >
+        <section className="panel" id="applications">
           <div className="section-heading">
-            <h2 id="applications-heading">
-              Applications
-            </h2>
-
-            <p aria-live="polite">
-              Showing {visibleApplications.length} of{" "}
-              {applications.length}
-            </p>
+            <h2>Applications</h2>
+            <p>Showing {filtered.length} of {applications.length}</p>
           </div>
 
           <div className="toolbar">
-            <label htmlFor="search">
+            <label>
               Search company or role
-
               <input
-                id="search"
-                type="search"
                 value={search}
-                onChange={(event) =>
-                  setSearch(event.target.value)
-                }
-                placeholder="Start typing..."
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search..."
               />
             </label>
 
-            <label htmlFor="filter">
+            <label>
               Status
-
               <select
-                id="filter"
                 value={statusFilter}
-                onChange={(event) =>
-                  setStatusFilter(event.target.value)
-                }
+                onChange={(e) => setStatusFilter(e.target.value)}
               >
-                <option value="All">
-                  All statuses
-                </option>
-
+                <option value="All">All statuses</option>
                 {STATUSES.map((status) => (
-                  <option key={status}>
-                    {status}
-                  </option>
+                  <option key={status}>{status}</option>
                 ))}
               </select>
             </label>
 
             <button
               className="secondary-btn"
-              type="button"
               onClick={() => {
                 setSearch("");
                 setStatusFilter("All");
@@ -475,100 +520,61 @@ export default function App() {
             </button>
           </div>
 
-          <div
-            className="table-wrap"
-            tabIndex={0}
-            role="region"
-            aria-label="Applications table"
-          >
+          <div className="table-wrap">
             <table>
               <thead>
                 <tr>
-                  {[
-                    "Company",
-                    "Role",
-                    "Status",
-                    "Date",
-                    "Notes",
-                    "Actions"
-                  ].map((heading) => (
-                    <th scope="col" key={heading}>
-                      {heading}
-                    </th>
-                  ))}
+                  <th>Company</th>
+                  <th>Role</th>
+                  <th>Status</th>
+                  <th>Date</th>
+                  <th>Notes</th>
+                  <th>Actions</th>
                 </tr>
               </thead>
 
               <tbody>
-                {visibleApplications.length === 0 ? (
+                {loading ? (
                   <tr>
-                    <td
-                      colSpan={6}
-                      className="empty-message"
-                    >
-                      {applications.length === 0
-                        ? "No applications yet. Add your first one above."
-                        : "No matches. Try changing your search or filters."}
+                    <td colSpan={6} className="empty-message">
+                      Loading applications...
+                    </td>
+                  </tr>
+                ) : filtered.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="empty-message">
+                      No applications found.
                     </td>
                   </tr>
                 ) : (
-                  visibleApplications.map((application) => (
+                  filtered.map((application) => (
                     <tr key={application.id}>
-                      <td className="company-name">
-                        {application.company}
-                      </td>
-
-                      <td>
-                        {application.role}
-                      </td>
-
+                      <td className="company-name">{application.company}</td>
+                      <td>{application.role}</td>
                       <td>
                         <span
                           className={
-                            "status " +
-                            application.status.toLowerCase()
+                            "status " + application.status.toLowerCase()
                           }
                         >
                           {application.status}
                         </span>
                       </td>
-
-                      <td>
-                        <time dateTime={application.date}>
-                          {application.date}
-                        </time>
-                      </td>
-
+                      <td>{application.date}</td>
                       <td className="notes-cell">
                         {application.notes || "—"}
                       </td>
-
                       <td>
                         <div className="row-actions">
                           <button
                             className="edit-btn"
-                            type="button"
-                            aria-label={
-                              "Edit application at " +
-                              application.company
-                            }
-                            onClick={() =>
-                              editApplication(application)
-                            }
+                            onClick={() => editApplication(application)}
                           >
                             Edit
                           </button>
-
                           <button
                             className="delete-btn"
-                            type="button"
-                            aria-label={
-                              "Delete application at " +
-                              application.company
-                            }
-                            onClick={() =>
-                              deleteApplication(application)
-                            }
+                            onClick={() => deleteApplication(application)}
                           >
                             Delete
                           </button>
@@ -582,11 +588,7 @@ export default function App() {
           </div>
         </section>
 
-        <footer>
-          {loaded.error || saveError
-            ? "Browser saving needs attention — see the message above."
-            : "Saved in this browser. Your applications stay after a refresh."}
-        </footer>
+        <footer>JobTrack — Your applications, your account.</footer>
       </main>
     </>
   );
