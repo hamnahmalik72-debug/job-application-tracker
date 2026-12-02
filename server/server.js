@@ -7,7 +7,7 @@ import { requireAuth } from "./authMiddleware.js";
 import helmet from "helmet";
 import { rateLimit } from "express-rate-limit";
 const app = express();
-const PORT = 3001;
+const PORT = Number(process.env.PORT) || 3001;
 
 app.use(express.json());
 app.use(helmet());
@@ -216,6 +216,6 @@ app.delete("/api/applications/:id", async (req, res) => {
   }
 });
 
-app.listen(PORT, () => {
-  console.log(`Server running at http://localhost:${PORT}`);
+app.listen(PORT, "0.0.0.0", () => {
+  console.log(`Server running on port ${PORT}`);
 });
