@@ -5,11 +5,15 @@ import cookieParser from "cookie-parser";
 import authRouter from "./auth.js";
 import { requireAuth } from "./authMiddleware.js";
 import helmet from "helmet";
+import liveJobs from "./liveJobs.js";
+import { ensureLiveJobsSchema } from "./schema.js";
 import { rateLimit } from "express-rate-limit";
 const app = express();
 const PORT = Number(process.env.PORT) || 3001;
 
-app.use(express.json());
+// Keep the existing small JSON limit; resume upload has its own authenticated 3 MB parser.
+const jsonParser = express.json();
+app.use((req,res,next)=>req.method==="PUT" && req.path==="/api/jobs/resume" ? next() : jsonParser(req,res,next));
 app.use(helmet());
 
 const authLimiter = rateLimit({
@@ -30,6 +34,13 @@ app.use(cookieParser());
 
 app.use("/api/auth", authRouter);
 app.use("/api/applications", requireAuth);
+app.use("/api/jobs", requireAuth, async (req,res,next)=>{
+  try { await ensureLiveJobsSchema(); next(); }
+  catch (error) {
+    console.error("Live jobs database setup failed:", error.code || error.name);
+    res.status(503).json({error:"Database setup could not finish. Check the existing database connection and table creation permissions, then retry."});
+  }
+}, liveJobs);
 // Check backend and database
 app.get("/api/health", async (req, res) => {
   try {
@@ -221,6 +232,14 @@ app.get("/", (req, res) => {
     message: "JobTrack backend is running"
   });
 });
+app.use((err, req, res, next) => {
+  if (err.type === "entity.too.large") return res.status(413).json({error:"File or request is too large."});
+  if (err.type === "entity.parse.failed") return res.status(400).json({error:"Invalid JSON."});
+  next(err);
+});
 app.listen(PORT, "0.0.0.0", () => {
   console.log(`Server running on port ${PORT}`);
+  ensureLiveJobsSchema().then(()=>console.log("Live jobs database ready.")).catch(error=>{
+    console.error("Live jobs setup will retry on the next authenticated jobs request:", error.code || error.name);
+  });
 });

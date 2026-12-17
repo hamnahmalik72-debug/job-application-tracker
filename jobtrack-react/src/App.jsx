@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import "./App.css";
+import JobSearch from "./JobSearch.jsx";
 
 const STATUSES = ["Applied", "Interview", "Offer", "Rejected"];
 
@@ -29,10 +30,10 @@ async function apiRequest(path, options = {}) {
 
   if (response.status === 204) return null;
 
-  const data = await response.json();
+  const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {
-    throw new Error(data.error || "Request failed.");
+    throw new Error(data.error || data.warnings?.join(" ") || "Request failed.");
   }
 
   return data;
@@ -40,6 +41,7 @@ async function apiRequest(path, options = {}) {
 
 export default function App() {
   const [user, setUser] = useState(null);
+  const [view, setView] = useState("dashboard");
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [authMode, setAuthMode] = useState("login");
   const [authForm, setAuthForm] = useState({
@@ -148,6 +150,7 @@ export default function App() {
       await apiRequest("/auth/logout", { method: "POST" });
 
       setUser(null);
+      setView("dashboard");
       setApplications([]);
       setSearch("");
       setStatusFilter("All");
@@ -365,7 +368,7 @@ export default function App() {
   return (
     <>
       <header className="site-header">
-        <a href="#dashboard" className="brand">JobTrack</a>
+        <a href="#dashboard" onClick={() => setView("dashboard")} className="brand">JobTrack</a>
         <div className="header-actions">
           <span>Hi, {user.name}</span>
           <button className="logout-btn" onClick={logout}>
@@ -374,6 +377,10 @@ export default function App() {
         </div>
       </header>
 
+      <nav className="app-nav" aria-label="Main navigation">
+        {[["dashboard","Dashboard"],["jobs","Find Jobs"],["saved","Saved Jobs"],["resume","My Resume"]].map(([key,label]) => <button key={key} aria-current={view===key?"page":undefined} onClick={()=>setView(key)}>{label}</button>)}
+      </nav>
+      {view !== "dashboard" ? <main><JobSearch key={user.id} apiRequest={apiRequest} user={user} view={view} onNavigate={setView} onTracked={app=>setApplications(current=>[app,...current.filter(a=>a.id!==app.id)])}/></main> :
       <main id="dashboard">
         <div className="page-heading">
           <div>
@@ -589,7 +596,7 @@ export default function App() {
         </section>
 
         <footer>JobTrack — Your applications, your account.</footer>
-      </main>
+      </main>}
     </>
   );
 }
